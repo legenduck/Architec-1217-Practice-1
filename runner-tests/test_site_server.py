@@ -95,7 +95,7 @@ def test_step1_and_step2_instructions_are_shown_but_not_editable(site: Site, pat
     assert status == 200 and data["editable"] is False
     assert data["text"] == (paths.agents_md / "step1-read-everything.md").read_text(encoding="utf-8")
     status, data = site.call("/api/instructions?stage=step2")
-    assert data["editable"] is False and data["file"] == "작업 지침"
+    assert data["editable"] is False and data["file"] == "작업 지침 (AGENTS.md)"
     # 시스템 프롬프트는 화면에 내보내지 않는다. 수강생이 보는 것은 작업 지침뿐이다.
     assert "# 역할" not in data["text"] and data["text"].startswith("# 프로젝트 소개")
 

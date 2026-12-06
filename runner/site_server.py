@@ -49,7 +49,7 @@ STAGE_TEXT = {
         "prompt": "문서를 모두 읽은 뒤에 시작하는, 가장 기본적인 작업 방식입니다.",
         # 지침 화면에서 한 줄 설명 아래에 붙는 글. 실행하면 나올 결과와 장단점은 적지 않는다(장단점은 질문으로 묻는다).
         "about": [
-            "아래는 이 방식을 작업 지침으로 적은 것입니다. 실행해서 Codex가 어떻게 일하고 비용이 얼마나 드는지 관찰해 봅시다.",
+            "아래는 이 방식을 작업 지침으로 적은 것입니다. 이 지침은 Codex가 작업을 시작할 때 읽는 AGENTS.md에 들어가, 모델을 부를 때마다 함께 입력됩니다. 실행해서 Codex가 어떻게 일하고 비용이 얼마나 드는지 관찰해 봅시다.",
         ],
         "does": "Codex가 모든 문서를 검토하고 작업합니다. 빠짐없이 읽었으니 구현도 가장 정확할 것이라 기대됩니다.",
         "questions": [
@@ -261,7 +261,7 @@ class Practice:
             "lines": len(text.splitlines()),
             "chars": len(text),
             # 화면에 보이는 이름. 파일 이름(step1-…)은 내부 용어라 보여 주지 않는다.
-            "file": "작업 지침",
+            "file": "작업 지침 (AGENTS.md)",
         }
 
     def save_instructions(self, text: str, visitor: "DemoVisitor | None" = None) -> dict:
@@ -596,7 +596,7 @@ class DemoPractice(Practice):
             return super().instructions(stage_key)
         # 고칠 수는 있지만 서버에 저장하지 않는다(draft_only). 고친 내용은 화면에만 남고, 새로고침하면 처음으로 돌아간다.
         text = (self.paths.agents_md / STEP3_START).read_text(encoding="utf-8")
-        return {"stage": stage_key, "text": text, "editable": True, "draft_only": True, "lines": len(text.splitlines()), "chars": len(text), "file": "작업 지침"}
+        return {"stage": stage_key, "text": text, "editable": True, "draft_only": True, "lines": len(text.splitlines()), "chars": len(text), "file": "작업 지침 (AGENTS.md)"}
 
     def save_instructions(self, text: str, visitor: DemoVisitor | None = None) -> dict:
         raise NotReady(DEMO_READ_ONLY)

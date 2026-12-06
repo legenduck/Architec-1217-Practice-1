@@ -1,0 +1,6 @@
+2026-12-02T22:43:22.763078Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\"`\\\"C:\\\\\\\\WINDOWS\\\\\\\\system32\\\\\\\\cmd.exe\\\" /c '(echo base_fee=2000&&echo grace_minutes=10)>config.txt && del /f /q obsolete.txt && if not exist obsolete.txt ((echo base_fee=2000 grace_minutes=10)>result.txt && type result.txt && type config.txt)'` rejected: blocked by policy\")" }
+2026-12-02T22:43:34.875938Z ERROR codex_core::tools::router: error=Exit code: 1
+Wall time: 9.3 seconds
+Output:
+Failed to write file C:\Users\codexuser\codex-test\ws1\config.txt
+

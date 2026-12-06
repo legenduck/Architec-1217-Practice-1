@@ -1,0 +1,8 @@
+.venv/
+my-agents-md/
+my-answers/
+run-history/
+__pycache__/
+*.pyc
+.pytest_cache/
+settings.json

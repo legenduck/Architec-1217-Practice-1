@@ -45,15 +45,20 @@ INDENT = " " * 8
 SANDBOX_PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
 SANDBOX_TIMEOUT = 180
 # 샌드박스 안에서 실제 실행과 같은 일을 해 본다: 가상환경의 Python으로 pytest를 돌리고,
-# 그 테스트가 작업 폴더에 파일을 쓰고 읽고 지운다.
+# 그 테스트가 작업 폴더에 파일을 쓰고 읽고 지운 뒤, pytest의 임시 폴더(tmp_path)에도 쓰고 읽는다.
+# 임시 폴더까지 써 보는 것은 1단계의 테스트 임시 폴더 조치가 실제 샌드박스 안에서 통하는지 보려는 것이다.
+# 통하지 않으면 PermissionError로 실패하고, 화면에 그 오류가 나온다.
 SANDBOX_TEST = '''from pathlib import Path
 
 
-def test_sandbox_check():
+def test_sandbox_check(tmp_path):
     path = Path("sandbox-check.txt")
     path.write_text("ok", encoding="utf-8")
     assert path.read_text(encoding="utf-8") == "ok"
     path.unlink()
+    probe = tmp_path / "probe.txt"
+    probe.write_text("ok", encoding="utf-8")
+    assert probe.read_text(encoding="utf-8") == "ok"
 '''
 SANDBOX_PASSED = "1 passed"
 # ㅛ: 한글 입력 상태에서 y 키를 누르면 이렇게 들어온다.

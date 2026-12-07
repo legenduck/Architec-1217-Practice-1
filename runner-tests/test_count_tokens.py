@@ -7,7 +7,15 @@ from pathlib import Path
 
 from conftest import REAL_LOG
 
-from runner.count_tokens import count_tokens, final_context, find_session_file, read_session_calls, token_numbers
+from runner.count_tokens import (
+    LONG_CONTEXT_INPUT,
+    count_tokens,
+    estimated_cost,
+    final_context,
+    find_session_file,
+    read_session_calls,
+    token_numbers,
+)
 from runner.read_codex_log import context_breakdown, documents_read, read_log
 
 THREAD = "01a238ec-ec91-7920-a85e-c2cbb6057010"
@@ -29,7 +37,7 @@ def test_real_run_splits_into_four_numbers(tmp_path: Path) -> None:
     assert numbers["output"] == 871
     assert numbers["calls"] == 14
     assert len(numbers["per_call"]) == 14
-    assert numbers["per_call"][0] == {"input": 21143, "cached_input": 13952, "new_input": 7191, "output": 84}
+    assert numbers["per_call"][0] == {"input": 21143, "cached_input": 13952, "new_input": 7191, "cache_write": 0, "output": 84}
     assert sum(call["input"] for call in numbers["per_call"]) == 315360
 
 
@@ -95,3 +103,34 @@ def test_final_context_is_not_given_when_it_cannot_be_split() -> None:
     # 중간에 Codex가 context를 정리해 입력이 크게 줄었다.
     assert final_context([{"input": 9000, "output": 1}, {"input": 3000, "output": 1}], {}) is None
 
+
+
+# ---------------------------------------------------------------------------
+# 예상 비용 (gpt-5.6-terra, API 표준 요금)
+# ---------------------------------------------------------------------------
+
+
+def test_cost_of_a_real_run_prices_new_cached_and_output_tokens(tmp_path: Path) -> None:
+    log = read_log(REAL_LOG / "events.jsonl")
+    numbers = count_tokens(log.usage, log.thread_id, _home_with_session(tmp_path))
+    # 새 입력 11,232 x $2 + cache 읽기 304,128 x $0.2 + 출력 871 x $12 (1M token당)
+    assert estimated_cost(numbers["per_call"]) == {"usd": 0.0937, "long_context_calls": 0}
+
+
+def test_cache_write_is_priced_instead_of_new_input_not_on_top() -> None:
+    # 입력 200K 중 100K는 cache 쓰기($2.5), 나머지 100K는 새 입력($2). 1M token당 요금.
+    call = {"input": 200_000, "cached_input": 0, "cache_write": 100_000, "output": 0}
+    assert estimated_cost([call])["usd"] == 0.45
+
+
+def test_a_call_over_272k_is_priced_as_long_context_for_the_whole_call() -> None:
+    short = {"input": LONG_CONTEXT_INPUT, "cached_input": 0, "output": 1_000_000}
+    long = {"input": LONG_CONTEXT_INPUT + 1, "cached_input": 0, "output": 1_000_000}
+    assert estimated_cost([short]) == {"usd": round(0.272 * 2 + 12, 4), "long_context_calls": 0}
+    assert estimated_cost([long]) == {"usd": round(0.272001 * 4 + 18, 4), "long_context_calls": 1}
+
+
+def test_cost_is_unknown_when_a_call_is_missing_numbers() -> None:
+    assert estimated_cost([]) is None
+    assert estimated_cost(None) is None
+    assert estimated_cost([{"input": 10, "cached_input": None, "output": 1}]) is None

@@ -1,7 +1,7 @@
 // 결과: 왼쪽에는 이번 실행의 지표와 그래프를, 오른쪽에는 지금까지의 실행을 견주는 지표와 그래프를 둔다.
 // 비교 기준은 입력 token 총량이고, 채점을 통과한 실행끼리만 비교한다.
 
-import { $, duration, el, num, percent } from "./util.js";
+import { $, duration, el, gaugeLabel, num, percent } from "./util.js";
 
 const STATUS_KO = { applied: "사용", unused: "반환", expired: "만료" };
 const COLORS = ["#2f5fd0", "#c2410c", "#17794b", "#7c3aed", "#b45309", "#0e7490", "#be185d", "#4d7c0f"];
@@ -283,7 +283,8 @@ export function createResults({ onSelect }) {
 
   // ---- 고른 실행 ----
   function gauge(label, value, sub = "") {
-    return el("div", { class: "gauge" }, el("div", { class: "k", text: label }), el("div", { class: "v", text: value }), sub ? el("div", { class: "s", text: sub }) : null);
+    const [name, tip] = gaugeLabel(label);
+    return el("div", { class: "gauge" }, name, el("div", { class: "v", text: value }), sub ? el("div", { class: "s", text: sub }) : null, tip);
   }
 
   function minutes(entry, exit) {
@@ -387,6 +388,9 @@ export function createResults({ onSelect }) {
         gauge("모델 호출", calls != null ? `${num(calls)}회` : "–"),
         gauge("총 입력 token", has ? num(tokens.input_total) : "–", has ? `새로운 입력 ${num(tokens.new_input)}` : ""),
         gauge("총 출력 token", tokens.output != null ? num(tokens.output) : "–"),
+        // OpenAI API 표준 요금으로 계산한 값. 요금표와 계산은 runner/count_tokens.py의 estimated_cost에 있다.
+        gauge("예상 비용", data.cost ? `$${data.cost.usd.toFixed(2)}` : "–",
+          data.cost ? (data.cost.long_context_calls ? `272K 초과 호출 ${num(data.cost.long_context_calls)}회 포함` : "API 표준 요금 기준") : ""),
         gauge("평균 context token", has && calls ? num(Math.round(tokens.input_total / calls)) : "–", has && calls ? "호출 한 번의 입력" : ""),
         gauge("cache hit", has && tokens.input_total ? `${Math.round((tokens.cached_input / tokens.input_total) * 100)}%` : "–", has ? "입력 중 재사용한 비율" : ""),
         gauge("읽은 문서", `${(data.documents_read || []).length} / ${documentsTotal}`),

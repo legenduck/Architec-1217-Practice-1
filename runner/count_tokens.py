@@ -71,6 +71,7 @@ def read_session_calls(path: Path) -> list[dict] | None:
             {
                 "input": _count(last.get("input_tokens")),
                 "cached_input": _count(last.get("cached_input_tokens")),
+                "cache_write": _count(last.get("cache_write_input_tokens")),
                 "output": _count(last.get("output_tokens")),
                 "input_so_far": total,
             }
@@ -104,6 +105,7 @@ def token_numbers(usage: dict | None, calls: list[dict] | None = None) -> dict:
                 "new_input": call["input"] - call["cached_input"]
                 if call["input"] is not None and call["cached_input"] is not None
                 else None,
+                "cache_write": call.get("cache_write"),
                 "output": call["output"],
             }
             for call in calls
@@ -115,6 +117,47 @@ def count_tokens(usage: dict | None, thread_id: str | None, home: Path | None = 
     session = find_session_file(thread_id, home)
     calls = read_session_calls(session) if session else None
     return token_numbers(usage, calls)
+
+
+# ---------------------------------------------------------------------------
+# 예상 비용
+# ---------------------------------------------------------------------------
+
+# 실습 모델(gpt-5.6-terra)을 OpenAI API로 썼을 때의 표준(Standard) 요금. 1M token당 USD.
+# 출처: https://developers.openai.com/api/docs/pricing , 모델 문서 (2026-12-07 확인)
+# 한 호출의 입력이 272K token을 넘으면 그 호출 전체를 긴 context 요금(입력 2배, 출력 1.5배)으로 계산한다.
+LONG_CONTEXT_INPUT = 272_000
+PRICES = {
+    "short": {"input": 2.00, "cached_input": 0.20, "cache_write": 2.50, "output": 12.00},
+    "long": {"input": 4.00, "cached_input": 0.40, "cache_write": 5.00, "output": 18.00},
+}
+
+
+def estimated_cost(per_call: list[dict] | None) -> dict | None:
+    """호출마다 입력 token을 새 입력, cache 읽기, cache 쓰기로 나눠 요금을 매기고, 출력 요금을 더한다.
+
+    입력 token 하나는 세 요금 중 하나로만 계산된다(cache 쓰기는 덧붙는 요금이 아니다).
+    출력 token에는 추론(reasoning) token이 들어 있다. 값이 빠진 호출이 있으면 어림하지 않고 None이다.
+    """
+    if not per_call:
+        return None
+    total = 0.0
+    long_calls = 0
+    for call in per_call:
+        given, cached, output = call.get("input"), call.get("cached_input"), call.get("output")
+        if given is None or cached is None or output is None:
+            return None
+        written = call.get("cache_write") or 0  # 예전 기록에는 이 값이 없다
+        is_long = given > LONG_CONTEXT_INPUT
+        long_calls += is_long
+        rates = PRICES["long" if is_long else "short"]
+        total += (
+            (given - cached - written) * rates["input"]
+            + cached * rates["cached_input"]
+            + written * rates["cache_write"]
+            + output * rates["output"]
+        ) / 1_000_000
+    return {"usd": round(total, 4), "long_context_calls": long_calls}
 
 
 # ---------------------------------------------------------------------------

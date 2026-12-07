@@ -4,7 +4,7 @@
 //   context에 들어온 것  명령의 출력이 종류별로 얼마나 쌓였는지 (오른쪽 아래)
 // 오른쪽 위의 질문은 questions.js에 있다.
 
-import { $, baseName, duration, el, num } from "./util.js";
+import { $, baseName, duration, el, gaugeLabel, num } from "./util.js";
 
 const KIND = { message: "메시지", command: "명령", file_change: "파일", other: "기타" };
 const CHANGE = { add: "추가", update: "수정", delete: "삭제" };
@@ -50,7 +50,8 @@ export function createLive(documents) {
 
   // ---- 계기판 ----
   function gauge(label, value, sub) {
-    return el("div", { class: "gauge" }, el("div", { class: "k", text: label }), el("div", { class: "v", text: value }), el("div", { class: "s", text: sub || " " }));
+    const [name, tip] = gaugeLabel(label);
+    return el("div", { class: "gauge" }, name, el("div", { class: "v", text: value }), el("div", { class: "s", text: sub || " " }), tip);
   }
 
   function drawGauges({ elapsed, tokens, running }) {

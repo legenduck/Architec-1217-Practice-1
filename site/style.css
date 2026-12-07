@@ -175,7 +175,15 @@ button.ghost[disabled] { color: var(--ink-3); cursor: default; border-color: var
 .run-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 24px; }
 .gauges { flex: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 .gauge { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 0; background: var(--card); }
-.gauge .k { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gauge { position: relative; }
+.gauge .k { font-size: 12px; color: var(--ink-3); display: flex; align-items: center; gap: 4px; min-width: 0; }
+.gauge .k .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 지표 설명: 이름 옆 동그라미(i)에 마우스를 올리거나 키보드로 가면 칸 아래에 뜬다. */
+.gauge .help { flex: none; width: 14px; height: 14px; border: 1px solid var(--ink-3); border-radius: 50%; font: 700 9px/12px var(--sans); text-align: center; color: var(--ink-3); cursor: help; outline: none; }
+.gauge .help:hover, .gauge .help:focus-visible { border-color: var(--accent); color: var(--accent); }
+.gauge .tip { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 260px; padding: 8px 10px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 12px; line-height: 1.55; white-space: normal; box-shadow: 0 6px 18px rgb(20 30 45 / .2); }
+.gauge:has(.help:hover) .tip, .gauge:has(.help:focus-visible) .tip { display: block; }
+.gauges .gauge:nth-last-child(-n+3) .tip { left: auto; right: 0; }
 .gauge .v { font: 700 20px/1.25 var(--mono); }
 .gauge .s { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; }
@@ -252,7 +260,7 @@ button.ghost[disabled] { color: var(--ink-3); cursor: default; border-color: var
 .result-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .result-top { flex: none; padding: 12px 20px 12px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--line); }
 .result-top .info { font-size: 13px; color: var(--ink-2); }
-.result-top .gauges { grid-template-columns: minmax(0, 1.75fr) repeat(7, minmax(0, 1fr)); }
+.result-top .gauges { grid-template-columns: minmax(0, 1.75fr) repeat(8, minmax(0, 1fr)); }
 .gauge.grade .s { white-space: normal; }
 .gauge.grade.pass .v { color: var(--pass); }
 .gauge.grade.fail .v { color: var(--fail); }

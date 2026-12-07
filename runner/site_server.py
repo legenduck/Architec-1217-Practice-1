@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .config import STAGES, STEP3_START, Paths, Settings, load_settings
-from .count_tokens import final_context, find_session_file, read_session_calls
+from .count_tokens import estimated_cost, final_context, find_session_file, read_session_calls
 from .prepare_run import NotReady, Run, instructions_for, my_instructions, request_for, system_prompt_for
 from .read_codex_log import context_breakdown, documents_read, read_log, summarize
 from .run_history import list_runs, load_summary
@@ -461,6 +461,8 @@ class Practice:
             "context": context,
             # 끝난 실행에서 마지막 호출의 입력이 무엇으로 채워져 있었는지(token). 결과 화면의 도넛이 이것이다.
             "final_context": None if running else final_context((summary.get("tokens") or {}).get("per_call"), context),
+            # 끝난 실행을 OpenAI API 요금으로 계산하면 얼마인지. 결과 화면의 "예상 비용"이 이것이다.
+            "cost": None if running else estimated_cost((summary.get("tokens") or {}).get("per_call")),
             "elapsed": round(time.monotonic() - live.started, 1) if running else summary.get("elapsed_seconds"),
             "tokens_live": self._tokens_so_far(log.thread_id) if running else None,
         }
@@ -753,6 +755,7 @@ class DemoPractice(Practice):
             "answers": dict(visitor.run_answers.get(run_id, {})),
             "context": context,
             "final_context": None,
+            "cost": None,
             "elapsed": round(progress * max(float(summary.get("elapsed_seconds") or 0), 1.0), 1),
             "tokens_live": tokens,
         }

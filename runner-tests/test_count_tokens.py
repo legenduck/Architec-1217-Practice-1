@@ -106,31 +106,36 @@ def test_final_context_is_not_given_when_it_cannot_be_split() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 예상 비용 (gpt-5.6-terra, API 표준 요금)
+# 예상 비용 (API 표준 요금, 실행에 기록된 모델 기준)
 # ---------------------------------------------------------------------------
 
 
 def test_cost_of_a_real_run_prices_new_cached_and_output_tokens(tmp_path: Path) -> None:
     log = read_log(REAL_LOG / "events.jsonl")
     numbers = count_tokens(log.usage, log.thread_id, _home_with_session(tmp_path))
-    # 새 입력 11,232 x $2 + cache 읽기 304,128 x $0.2 + 출력 871 x $12 (1M token당)
-    assert estimated_cost(numbers["per_call"]) == {"usd": 0.0937, "long_context_calls": 0}
+    # gpt-5.6-terra: 새 입력 11,232 x $2 + cache 읽기 304,128 x $0.2 + 출력 871 x $12 (1M token당)
+    assert estimated_cost(numbers["per_call"], "gpt-5.6-terra") == {"usd": 0.0937, "long_context_calls": 0}
+    # gpt-6-luna: 새 입력 11,232 x $0.1 + cache 읽기 304,128 x $0.01 + 출력 871 x $0.5
+    assert estimated_cost(numbers["per_call"], "gpt-6-luna") == {"usd": 0.0046, "long_context_calls": 0}
 
 
 def test_cache_write_is_priced_instead_of_new_input_not_on_top() -> None:
     # 입력 200K 중 100K는 cache 쓰기($2.5), 나머지 100K는 새 입력($2). 1M token당 요금.
     call = {"input": 200_000, "cached_input": 0, "cache_write": 100_000, "output": 0}
-    assert estimated_cost([call])["usd"] == 0.45
+    assert estimated_cost([call], "gpt-5.6-terra")["usd"] == 0.45
 
 
 def test_a_call_over_272k_is_priced_as_long_context_for_the_whole_call() -> None:
     short = {"input": LONG_CONTEXT_INPUT, "cached_input": 0, "output": 1_000_000}
     long = {"input": LONG_CONTEXT_INPUT + 1, "cached_input": 0, "output": 1_000_000}
-    assert estimated_cost([short]) == {"usd": round(0.272 * 2 + 12, 4), "long_context_calls": 0}
-    assert estimated_cost([long]) == {"usd": round(0.272001 * 4 + 18, 4), "long_context_calls": 1}
+    assert estimated_cost([short], "gpt-5.6-terra") == {"usd": round(0.272 * 2 + 12, 4), "long_context_calls": 0}
+    assert estimated_cost([long], "gpt-5.6-terra") == {"usd": round(0.272001 * 4 + 18, 4), "long_context_calls": 1}
 
 
 def test_cost_is_unknown_when_a_call_is_missing_numbers() -> None:
-    assert estimated_cost([]) is None
-    assert estimated_cost(None) is None
-    assert estimated_cost([{"input": 10, "cached_input": None, "output": 1}]) is None
+    assert estimated_cost([], "gpt-6-luna") is None
+    assert estimated_cost(None, "gpt-6-luna") is None
+    assert estimated_cost([{"input": 10, "cached_input": None, "output": 1}], "gpt-6-luna") is None
+    # 요금표에 없는 모델은 계산하지 않는다
+    assert estimated_cost([{"input": 10, "cached_input": 0, "output": 1}], "gpt-unknown") is None
+    assert estimated_cost([{"input": 10, "cached_input": 0, "output": 1}], None) is None

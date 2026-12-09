@@ -123,23 +123,32 @@ def count_tokens(usage: dict | None, thread_id: str | None, home: Path | None = 
 # 예상 비용
 # ---------------------------------------------------------------------------
 
-# 실습 모델(gpt-5.6-terra)을 OpenAI API로 썼을 때의 표준(Standard) 요금. 1M token당 USD.
+# 모델을 OpenAI API로 썼을 때의 표준(Standard) 요금. 1M token당 USD. 실행마다 기록된 모델의 요금을 쓴다
+# (실습 모델을 바꿔도 예전 실행의 비용은 그 실행의 모델로 계산된다). 표에 없는 모델은 계산하지 않는다.
 # 출처: https://developers.openai.com/api/docs/pricing , 모델 문서 (2026-12-07 확인)
-# 한 호출의 입력이 272K token을 넘으면 그 호출 전체를 긴 context 요금(입력 2배, 출력 1.5배)으로 계산한다.
+# 한 호출의 입력이 272K token을 넘으면 그 호출 전체를 긴 context 요금으로 계산한다.
 LONG_CONTEXT_INPUT = 272_000
 PRICES = {
-    "short": {"input": 2.00, "cached_input": 0.20, "cache_write": 2.50, "output": 12.00},
-    "long": {"input": 4.00, "cached_input": 0.40, "cache_write": 5.00, "output": 18.00},
+    "gpt-6-luna": {
+        "short": {"input": 0.10, "cached_input": 0.01, "cache_write": 0.125, "output": 0.50},
+        "long": {"input": 0.20, "cached_input": 0.02, "cache_write": 0.25, "output": 0.75},
+    },
+    "gpt-5.6-terra": {
+        "short": {"input": 2.00, "cached_input": 0.20, "cache_write": 2.50, "output": 12.00},
+        "long": {"input": 4.00, "cached_input": 0.40, "cache_write": 5.00, "output": 18.00},
+    },
 }
 
 
-def estimated_cost(per_call: list[dict] | None) -> dict | None:
+def estimated_cost(per_call: list[dict] | None, model: str | None) -> dict | None:
     """호출마다 입력 token을 새 입력, cache 읽기, cache 쓰기로 나눠 요금을 매기고, 출력 요금을 더한다.
 
     입력 token 하나는 세 요금 중 하나로만 계산된다(cache 쓰기는 덧붙는 요금이 아니다).
-    출력 token에는 추론(reasoning) token이 들어 있다. 값이 빠진 호출이 있으면 어림하지 않고 None이다.
+    출력 token에는 추론(reasoning) token이 들어 있다. 값이 빠진 호출이 있거나 요금을 모르는 모델이면
+    어림하지 않고 None이다.
     """
-    if not per_call:
+    prices = PRICES.get(model or "")
+    if not per_call or prices is None:
         return None
     total = 0.0
     long_calls = 0
@@ -150,7 +159,7 @@ def estimated_cost(per_call: list[dict] | None) -> dict | None:
         written = call.get("cache_write") or 0  # 예전 기록에는 이 값이 없다
         is_long = given > LONG_CONTEXT_INPUT
         long_calls += is_long
-        rates = PRICES["long" if is_long else "short"]
+        rates = prices["long" if is_long else "short"]
         total += (
             (given - cached - written) * rates["input"]
             + cached * rates["cached_input"]

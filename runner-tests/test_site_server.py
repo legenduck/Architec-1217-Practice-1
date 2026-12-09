@@ -84,7 +84,7 @@ def test_first_screen_shows_the_practice_as_it_was_defined(site: Site) -> None:
     # 고칠 수 있는 것은 3단계의 지침뿐이다.
     assert [key for key, stage in stages.items() if stage["editable"]] == ["step3"]
     assert all(stage["ready"] for stage in stages.values())
-    assert state["conditions"]["model"] == "gpt-5.6-terra"
+    assert state["conditions"]["model"] == "gpt-6-luna"
     assert len(state["documents"]) == 43  # docs 41개(목차 포함) + README, CHANGELOG
     assert all(document["chars"] > 0 for document in state["documents"])
     assert state["running"] is None

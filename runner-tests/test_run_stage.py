@@ -19,7 +19,7 @@ def test_a_finished_run_is_measured_and_graded(paths: Paths, settings: Settings)
     summary = run_stage("step2", paths=paths, settings=settings, on_line=lines.append)
     assert summary["status"] == "completed"
     assert summary["label"].startswith("수정 예시")
-    assert summary["conditions"]["model"] == "gpt-5.6-terra"
+    assert summary["conditions"]["model"] == "gpt-6-luna"
     assert summary["conditions"]["codex_version"] == "codex-cli 0.0.0-fake"
     # token 숫자 넷. 가짜 Codex는 세션 기록을 남기지 않으므로 호출 수는 알 수 없다.
     assert summary["tokens"]["new_input"] == 400
@@ -122,7 +122,7 @@ def test_command_line_matches_what_was_tried_on_windows(tmp_path) -> None:
         "codex.exe", "-c", "windows.sandbox=unelevated",
         "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check",
         "-C", str(tmp_path / "ws"), "-o", str(tmp_path / "last.txt"),
-        "--model", "gpt-5.6-terra", "-c", "model_reasoning_effort=medium", "-",
+        "--model", "gpt-6-luna", "-c", "model_reasoning_effort=medium", "-",
     ]  # fmt: skip
     # Windows가 아니면 Windows 샌드박스 옵션을 넘기지 않는다.
     assert "windows.sandbox=unelevated" not in build_command(["codex"], settings, tmp_path, tmp_path / "l", os_name="posix")

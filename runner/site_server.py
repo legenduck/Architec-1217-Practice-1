@@ -462,7 +462,7 @@ class Practice:
             # 끝난 실행에서 마지막 호출의 입력이 무엇으로 채워져 있었는지(token). 결과 화면의 도넛이 이것이다.
             "final_context": None if running else final_context((summary.get("tokens") or {}).get("per_call"), context),
             # 끝난 실행을 OpenAI API 요금으로 계산하면 얼마인지. 결과 화면의 "예상 비용"이 이것이다.
-            "cost": None if running else estimated_cost((summary.get("tokens") or {}).get("per_call")),
+            "cost": None if running else estimated_cost((summary.get("tokens") or {}).get("per_call"), (summary.get("conditions") or {}).get("model")),
             "elapsed": round(time.monotonic() - live.started, 1) if running else summary.get("elapsed_seconds"),
             "tokens_live": self._tokens_so_far(log.thread_id) if running else None,
         }

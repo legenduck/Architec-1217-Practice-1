@@ -23,7 +23,7 @@ SYSTEM_PROMPT = "system-prompt.md"
 
 # 실습의 고정 조건. 모든 수강생이 같은 모델과 추론 강도로 실행해야 결과를 비교할 수 있으므로
 # PC별 설정(settings.json)으로는 바꿀 수 없다. 바꾸려면 여기를 고친다.
-FIXED_MODEL = "gpt-5.6-terra"
+FIXED_MODEL = "gpt-6-luna"  # 2026-12-08 gpt-5.6-terra에서 바꿈
 FIXED_REASONING_EFFORT = "medium"
 FIXED_SETTINGS = ("model", "reasoning_effort")
 

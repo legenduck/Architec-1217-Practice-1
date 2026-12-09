@@ -51,7 +51,7 @@ def _paths_with_settings(tmp_path: Path, data: dict) -> Paths:
 def test_defaults_without_a_settings_file(tmp_path: Path) -> None:
     settings = load_settings(Paths.for_root(tmp_path))
     assert settings == Settings()
-    assert settings.model == "gpt-5.6-terra" and settings.reasoning_effort == "medium"
+    assert settings.model == "gpt-6-luna" and settings.reasoning_effort == "medium"
     assert settings.sandbox == "workspace-write"
 
 

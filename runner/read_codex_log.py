@@ -147,6 +147,12 @@ def clean_command(raw: str) -> tuple[str, str]:
     return SHELLS[name], rest
 
 
+def _slashes(text: str) -> str:
+    """경로 구분자를 /로 맞춘다. Codex가 `docs\\\\받은자료`처럼 역슬래시를 겹쳐 쓸 때가 있어서(PowerShell은 그대로 읽는다)
+    겹친 구분자는 하나로 합친다. `https://`처럼 콜론 바로 뒤의 것은 그대로 둔다."""
+    return re.sub(r"(?<!:)/{2,}", "/", text.replace("\\", "/"))
+
+
 def _relative(path: str, workspace: str | None) -> str:
     """기록의 절대 경로를 작업 폴더 기준 경로로 바꾼다."""
     normalized = path.replace("\\", "/")
@@ -323,8 +329,8 @@ def documents_read(steps: Iterable[Step], documents: Iterable[str], workspace: P
     for step in steps:
         if step.kind != "command":
             continue
-        command = step.command.replace("\\", "/")
-        output = step.output.replace("\\", "/")
+        command = _slashes(step.command)
+        output = _slashes(step.output)
         lowered_output = output.lower()
         segments = [segment for segment in _segments(command) if _shows_content(segment)]
         named = [path for path in paths if _named_in(path, segments)]
@@ -364,7 +370,8 @@ def _folders_in(segments: list[str]) -> set[str]:
         for token in segment.lower().split()[1:]:  # 맨 앞은 도구 이름이다
             if token.startswith("-"):
                 continue
-            token = token.strip("'\"()").removeprefix("./").rstrip("/")
+            # 따옴표는 셸이 이어 붙인 흔적일 수 있어 모두 뺀다(docs'"/받은자료). 쉼표는 PowerShell의 경로 목록(a, b)이다.
+            token = re.sub(r"['\"]", "", token).strip("(),").removeprefix("./").rstrip("/")
             if token in ("", "."):
                 folders.add(".")
             elif re.fullmatch(r"[\w가-힣 _.-]+(?:/[\w가-힣 _.-]+)*", token) and "." not in token.rsplit("/", 1)[-1]:
@@ -414,7 +421,7 @@ def context_kind(step: Step, document_steps: set[int] | None = None) -> str:
     명령의 글자를 보고 나누는 어림이다. 테스트가 가장 먼저이고, 그다음 문서, 코드 순으로 본다.
     document_steps는 documents_read()가 "문서를 읽었다"고 본 단계 번호들이다.
     """
-    command = step.command.replace("\\", "/")
+    command = _slashes(step.command)
     if _TEST_COMMAND.search(command):
         return "tests"
     if document_steps and step.index in document_steps:
@@ -496,5 +503,5 @@ def context_breakdown(steps: Iterable[Step], read: Iterable[dict] = (), workspac
 
 def _also_shows_code(step: Step) -> bool:
     """내용을 보여 주는 명령에 코드나 데이터의 경로도 있는지."""
-    command = step.command.replace("\\", "/")
+    command = _slashes(step.command)
     return any(_CODE_PATH.search(segment) for segment in _segments(command) if _shows_content(segment))

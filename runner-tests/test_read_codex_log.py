@@ -230,3 +230,31 @@ def test_a_file_deeper_in_the_tree_is_not_mistaken_for_a_top_level_file_of_the_s
     steps = [Step(1, "command", "completed", command="type README.md", exit_code=0, output="# parkfee")]
     assert [entry["path"] for entry in documents_read(steps, ["README.md", "docs/old/README.md"])] == ["README.md"]
 
+
+
+def test_doubled_backslashes_and_quoted_folder_lists_still_count(tmp_path: Path) -> None:
+    """실제 윈도우 실행(2026-12-07)에서 나온 모양: Codex가 경로의 역슬래시를 겹쳐 쓰고(docs\\\\받은자료),
+    폴더 여러 개를 쉼표로 묶으면서 셸이 따옴표를 이어 붙인 흔적(docs'"\\\\받은자료)이 남았다. PowerShell은 둘 다 그대로 읽는다."""
+    received = tmp_path / "docs" / "받은자료"
+    received.mkdir(parents=True)
+    (received / "법규요약.md").write_text("# 관련 법규 요약\n주차장법 제10조를 따른다.\n할인은 한 번만 적용한다.\n", encoding="utf-8")
+    (tmp_path / "docs" / "old").mkdir()
+    (tmp_path / "docs" / "old" / "온보딩.txt").write_text("# 온보딩\n첫 주에는 요금표를 익힌다.\n출입 기록은 매일 확인한다.\n", encoding="utf-8")
+    documents = ["docs/받은자료/법규요약.md", "docs/old/온보딩.txt"]
+    law = (received / "법규요약.md").read_text(encoding="utf-8")
+    onboarding = (tmp_path / "docs" / "old" / "온보딩.txt").read_text(encoding="utf-8")
+
+    named = Step(1, "command", "completed", shell="powershell", exit_code=0, output=law,
+                 command="Get-Content -Encoding utf8 -Raw 'docs\\\\받은자료\\\\법규요약.md'")
+    bulk = Step(2, "command", "completed", shell="powershell", exit_code=0, output=law + onboarding,
+                command="$files = Get-ChildItem -Recurse -File docs'\"\\\\받은자료, docs\\\\old; foreach ($file in $files) { Get-Content -Raw $file.FullName }")
+    found = {entry["path"]: entry["steps"] for entry in documents_read([named, bulk], documents, tmp_path)}
+    assert found == {"docs/받은자료/법규요약.md": [1, 2], "docs/old/온보딩.txt": [2]}
+
+
+def test_a_url_keeps_its_double_slash() -> None:
+    """겹친 구분자를 합칠 때 https:// 는 건드리지 않는다."""
+    from runner.read_codex_log import _slashes
+
+    assert _slashes("curl https://example.com//a") == "curl https://example.com/a"
+    assert _slashes("type docs\\\\old\\\\a.md") == "type docs/old/a.md"

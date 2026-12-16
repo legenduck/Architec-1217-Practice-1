@@ -27,11 +27,11 @@ def test_untouched_program_passes_existing_tests_but_not_the_coupon_checks(
     assert result["status"] == "failed"
     assert result["existing_tests"]["passed"] is True
     assert result["existing_tests"]["total"] == 110
-    assert result["checks"]["total"] == 24
-    assert result["checks"]["passed"] < 24
+    assert result["checks"]["total"] == 27
+    assert result["checks"]["passed"] < 27
     # 무엇이 틀렸는지 이름과 이유가 남는다.
     names = [failure["name"] for failure in result["checks"]["failed"]]
-    assert "time coupon" in names
+    assert "time coupon on long stay" in names
     assert all(failure["reason"] for failure in result["checks"]["failed"])
     assert json.loads((tmp_path / "out" / "grade.json").read_text(encoding="utf-8")) == result
 

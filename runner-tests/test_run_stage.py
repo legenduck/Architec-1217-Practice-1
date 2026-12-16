@@ -19,7 +19,7 @@ def test_a_finished_run_is_measured_and_graded(paths: Paths, settings: Settings)
     summary = run_stage("step2", paths=paths, settings=settings, on_line=lines.append)
     assert summary["status"] == "completed"
     assert summary["label"].startswith("수정 예시")
-    assert summary["conditions"]["model"] == "gpt-6-luna"
+    assert summary["conditions"]["model"] == "gpt-6.1-terra"
     assert summary["conditions"]["codex_version"] == "codex-cli 0.0.0-fake"
     # token 숫자 넷. 가짜 Codex는 세션 기록을 남기지 않으므로 호출 수는 알 수 없다.
     assert summary["tokens"]["new_input"] == 400
@@ -29,11 +29,11 @@ def test_a_finished_run_is_measured_and_graded(paths: Paths, settings: Settings)
     assert summary["activity"] == {"steps": 5, "commands": 2, "failed_commands": 0, "file_changes": 1, "failed_file_changes": 0}
     # 목록만 본 문서는 빼고, 내용을 읽은 문서만 남는다.
     assert [entry["path"] for entry in summary["documents_read"]] == ["docs/할인감면규정_v2.3.md"]
-    assert summary["documents_total"] == 43  # docs 아래 41개(목차 포함) + 최상위 README, CHANGELOG
+    assert summary["documents_total"] == 48  # docs 아래 46개(목차 포함) + 최상위 README, CHANGELOG
     # 가짜 Codex는 쿠폰을 구현하지 않았으므로 채점은 실패다.
     assert summary["grade"]["status"] == "failed"
     assert summary["grade"]["existing_tests"]["passed"] is True
-    assert summary["grade"]["checks"]["total"] == 24
+    assert summary["grade"]["checks"]["total"] == 27
     # 진행 상황이 실행 중에 한 줄씩 전달된다.
     assert json.loads(lines[0])["type"] == "thread.started"
     assert json.loads(lines[-1])["type"] == "turn.completed"
@@ -122,7 +122,7 @@ def test_command_line_matches_what_was_tried_on_windows(tmp_path) -> None:
         "codex.exe", "-c", "windows.sandbox=unelevated",
         "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check",
         "-C", str(tmp_path / "ws"), "-o", str(tmp_path / "last.txt"),
-        "--model", "gpt-6-luna", "-c", "model_reasoning_effort=medium", "-",
+        "--model", "gpt-6.1-terra", "-c", "model_reasoning_effort=low", "-",
     ]  # fmt: skip
     # Windows가 아니면 Windows 샌드박스 옵션을 넘기지 않는다.
     assert "windows.sandbox=unelevated" not in build_command(["codex"], settings, tmp_path, tmp_path / "l", os_name="posix")

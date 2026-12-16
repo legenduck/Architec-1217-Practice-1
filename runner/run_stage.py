@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Callable
 
 from .config import STAGES, Paths, Settings, find_codex, load_settings
-from .count_tokens import count_tokens
+from .count_tokens import count_tokens, find_session_file, read_session_outputs, spent
 from .grade import grade
 from .prepare_run import Run, prepare_run
-from .read_codex_log import documents_read, read_log
+from .read_codex_log import LogSummary, Step, documents_read, read_log, with_delivered_outputs
 from .run_codex import build_command, codex_version, run_codex
 from .run_history import compare_with_previous, save_summary
 
@@ -46,6 +46,13 @@ def list_documents(workspace: Path) -> list[str]:
     documents = [path.relative_to(workspace).as_posix() for path in (workspace / "docs").rglob("*") if path.is_file()]
     documents += [path.name for path in workspace.glob("*.md") if path.name != "AGENTS.md"]
     return sorted(documents)
+
+
+def delivered_steps(log: LogSummary) -> list[Step]:
+    """모델이 실제로 받은 출력으로 바꾼 단계들. Codex는 긴 출력을 잘라서 모델에 넘기므로,
+    읽은 문서는 이벤트 기록의 전체 출력이 아니라 이것으로 센다. 세션 기록이 없으면 이벤트 기록 그대로다."""
+    session = find_session_file(log.thread_id)
+    return with_delivered_outputs(log.steps, read_session_outputs(session) if session else None)
 
 
 def run_stage(
@@ -124,6 +131,8 @@ def run_stage(
         exit_code=result.exit_code,
         error=result.error or log.error,
         tokens=count_tokens(log.usage, log.thread_id),
+        # 끝내지 못한 실행도 부른 만큼은 남긴다. 누적 예상 크레딧이 이것을 더한다.
+        spent=spent(log.thread_id, settings.model),
         activity={
             "steps": len(log.steps),
             "commands": len(commands),
@@ -131,7 +140,7 @@ def run_stage(
             "file_changes": len(file_changes),
             "failed_file_changes": sum(1 for step in file_changes if step.status == "failed"),
         },
-        documents_read=documents_read(log.steps, list_documents(run.workspace), run.workspace),
+        documents_read=documents_read(delivered_steps(log), list_documents(run.workspace), run.workspace),
         source_changed=changed,
         final_message=log.final_message,
     )

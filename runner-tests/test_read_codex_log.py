@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from conftest import REAL_LOG
 
-from runner.read_codex_log import Step, clean_command, context_breakdown, context_kind, documents_read, read_log
+from runner.read_codex_log import Step, clean_command, context_breakdown, context_kind, documents_read, read_log, with_delivered_outputs
 
 WORKSPACE = "C:\\Users\\codexuser\\codex-test\\ws1"
 DOCS = ["docs/받은자료/요금규정_v3.2.md", "docs/notes.md"]
@@ -258,3 +258,56 @@ def test_a_url_keeps_its_double_slash() -> None:
 
     assert _slashes("curl https://example.com//a") == "curl https://example.com/a"
     assert _slashes("type docs\\\\old\\\\a.md") == "type docs/old/a.md"
+
+
+def test_a_script_that_reads_the_whole_folder_counts_every_document(folder: Path) -> None:
+    """실제 실행(2026-12-16)에서 나온 모양: Codex가 Python 한 줄로 docs를 통째로 읽었다.
+    폴더 이름이 따옴표와 괄호 안에 있어서 46개를 읽고도 1개로 기록됐다."""
+    everything = "".join(f"\n===== {path} =====\n" + path.read_text(encoding="utf-8") for path in sorted((folder / "docs").iterdir()))
+    heredoc = "python - <<'PY'\nfrom pathlib import Path\nfor p in sorted(Path('docs').rglob('*')):\n    if p.is_file():\n        print(p.read_text(encoding='utf-8'))\nPY"
+    one_line = "python -c \"from pathlib import Path; fs=sorted(Path('docs').rglob('*')); print('\\n'.join(p.read_text(encoding='utf-8') for p in fs if p.is_file()))\""
+    all_three = {"docs/memo.txt": ["content"], "docs/v1.md": ["content"], "docs/v2.md": ["content"]}
+    assert _read(folder, heredoc, everything) == all_three
+    assert _read(folder, one_line, everything) == all_three
+    # 다른 폴더를 읽는 스크립트의 출력에 문서와 같은 줄이 있어도 문서를 읽은 것은 아니다.
+    other = "python -c \"from pathlib import Path; print(Path('src/notes.py').read_text())\""
+    assert _read(folder, other, everything) == {}
+
+
+def test_a_file_name_escaped_by_the_shell_still_counts(tmp_path: Path) -> None:
+    """실제 실행(2026-12-16): zsh에서 공백과 괄호가 있는 이름을 역슬래시로 적어 읽은 문서가 세어지지 않았다."""
+    received = tmp_path / "docs" / "받은자료"
+    received.mkdir(parents=True)
+    name = "제휴매장 주차지원 약정서(표준).md"
+    (received / name).write_text("# 약정서\n출차 1회에 1장을 사용한다.\n약정 기간은 1년으로 한다.\n", encoding="utf-8")
+    document = f"docs/받은자료/{name}"
+    text = (received / name).read_text(encoding="utf-8")
+    escaped = Step(1, "command", "completed", shell="bash", exit_code=0, output=text,
+                   command="cat docs/받은자료/제휴매장\\ 주차지원\\ 약정서\\(표준\\).md")
+    quoted = Step(2, "command", "completed", shell="powershell", exit_code=0, output=text,
+                  command="Get-Content -Encoding utf8 'docs\\받은자료\\제휴매장 주차지원 약정서(표준).md'")
+    found = {entry["path"]: entry["steps"] for entry in documents_read([escaped, quoted], [document], tmp_path)}
+    assert found == {document: [1, 2]}
+
+
+def test_documents_cut_out_of_a_long_output_are_not_read(folder: Path) -> None:
+    """실제 실행(2026-12-16): Codex가 문서 전체를 한 번에 출력했는데 CLI가 출력을 잘라서 모델에 넘겼다.
+    이벤트 기록에는 전체가 남아서 82개를 읽은 것으로 세어졌지만 모델이 받은 것은 앞뒤 일부였다."""
+    documents = ["docs/memo.txt", "docs/v1.md", "docs/v2.md"]
+    everything = "".join(f"\n===== {name} =====\n" + (folder / name).read_text(encoding="utf-8") for name in documents)
+    dump = Step(1, "command", "completed", shell="bash", exit_code=0, output=everything,
+                command="find docs -type f | sort | xargs cat")
+    again = Step(2, "command", "completed", shell="bash", exit_code=0, command="cat docs/v2.md",
+                 output=(folder / "docs" / "v2.md").read_text(encoding="utf-8"))
+    assert {entry["path"] for entry in documents_read([dump, again], documents, folder)} == set(documents)
+
+    # 모델이 받은 것: 첫 명령은 앞부분(메모)만 남고 잘렸다. 둘째 명령은 그대로다.
+    cut = "Warning: truncated output (original token count: 100028)\nTotal output lines: 6793\n\n" + everything[: everything.index("===== docs/v1.md")]
+    delivered = [cut, again.output]
+    steps = with_delivered_outputs([dump, again], delivered)
+    assert steps[0].output == cut and steps[1].output == again.output
+    found = {entry["path"]: entry["steps"] for entry in documents_read(steps, documents, folder)}
+    assert found == {"docs/memo.txt": [1], "docs/v2.md": [2]}
+    # 세션 기록이 없거나 짝을 찾지 못하면 이벤트 기록의 출력을 그대로 쓴다.
+    assert with_delivered_outputs([dump, again], None) == [dump, again]
+    assert with_delivered_outputs([dump], ["전혀 다른 출력입니다. 이 명령의 것이 아닙니다."]) == [dump]

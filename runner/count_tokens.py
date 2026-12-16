@@ -40,6 +40,53 @@ def find_session_file(thread_id: str | None, home: Path | None = None) -> Path |
     return found[0] if len(found) == 1 else None
 
 
+_OUTPUT_TYPES = ("custom_tool_call_output", "function_call_output")
+_NOT_COMMAND_OUTPUT = re.compile(r"Script completed\b|exit_code=-?\d+\s*\Z")
+
+
+def _output_texts(output: object) -> list[str]:
+    """도구 출력 하나에 든 글 조각들. 실행 정보 줄("Script completed …", "exit_code=0")은 뺀다."""
+    if isinstance(output, str):
+        try:
+            parsed = json.loads(output)
+        except ValueError:
+            return [output]
+        if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
+            return [parsed["output"]]
+        if not isinstance(parsed, list):
+            return [output]
+        output = parsed
+    if not isinstance(output, list):
+        return []
+    texts = [str(item.get("text") or "") for item in output if isinstance(item, dict)]
+    return [text for text in texts if not _NOT_COMMAND_OUTPUT.match(text)]
+
+
+def read_session_outputs(path: Path) -> list[str] | None:
+    """세션 기록에서 모델에 실제로 전달된 명령 출력을 순서대로 읽는다.
+
+    Codex는 긴 출력을 잘라서 모델에 넘긴다("Warning: truncated output (original token count: …)").
+    이벤트 기록(events.jsonl)에 남는 출력은 자르기 전의 전체라서, 그것으로 세면 모델이 보지 못한 문서까지
+    읽은 것으로 잡힌다. 읽지 못하면 None이다.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    delivered: list[str] = []
+    for line in lines:
+        if "call_output" not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        payload = record.get("payload") if isinstance(record, dict) else None
+        if isinstance(payload, dict) and payload.get("type") in _OUTPUT_TYPES:
+            delivered.extend(_output_texts(payload.get("output")))
+    return delivered
+
+
 def read_session_calls(path: Path) -> list[dict] | None:
     """세션 기록에서 모델 호출마다의 token을 읽는다. 형식이 예상과 다르면 None."""
     calls: list[dict] = []
@@ -129,6 +176,10 @@ def count_tokens(usage: dict | None, thread_id: str | None, home: Path | None = 
 # 한 호출의 입력이 272K token을 넘으면 그 호출 전체를 긴 context 요금으로 계산한다.
 LONG_CONTEXT_INPUT = 272_000
 PRICES = {
+    "gpt-6.1-terra": {
+        "short": {"input": 1.00, "cached_input": 0.05, "cache_write": 1.25, "output": 5.00},
+        "long": {"input": 2.00, "cached_input": 0.10, "cache_write": 2.50, "output": 7.50},
+    },
     "gpt-6-luna": {
         "short": {"input": 0.10, "cached_input": 0.01, "cache_write": 0.125, "output": 0.50},
         "long": {"input": 0.20, "cached_input": 0.02, "cache_write": 0.25, "output": 0.75},
@@ -167,6 +218,28 @@ def estimated_cost(per_call: list[dict] | None, model: str | None) -> dict | Non
             + output * rates["output"]
         ) / 1_000_000
     return {"usd": round(total, 4), "long_context_calls": long_calls}
+
+
+# ---------------------------------------------------------------------------
+# 누적 예상 크레딧
+# ---------------------------------------------------------------------------
+
+# Codex 크레딧 = 위의 달러 요금 × 25. 사용자가 준 값이다(2026-12-16: 입력과 출력 모두 1M token당 달러 단가 × 25).
+CREDITS_PER_USD = 25
+
+
+def spent(thread_id: str | None, model: str | None, home: Path | None = None) -> dict | None:
+    """실행 하나가 지금까지 쓴 모델 호출 수와 환산 비용: {"usd", "calls"}. 모르면 None.
+
+    Codex의 세션 기록에 남은 호출만으로 계산한다. 실행 기록의 합계(turn.completed)와 맞춰 보지 않으므로,
+    끝내지 못한 실행(시간 초과, 중단, 실패)과 지금 돌고 있는 실행에도 쓸 수 있다. 실습 2의 같은 함수와 짝이다.
+    """
+    session = find_session_file(thread_id, home)
+    calls = read_session_calls(session) if session else None
+    if not calls:
+        return None
+    cost = estimated_cost([{key: call.get(key) for key in ("input", "cached_input", "cache_write", "output")} for call in calls], model)
+    return None if cost is None else {"usd": cost["usd"], "calls": len(calls)}
 
 
 # ---------------------------------------------------------------------------

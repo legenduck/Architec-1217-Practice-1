@@ -1,7 +1,7 @@
 """로컬 사이트 서버: 화면을 띄우고, 실행 요청을 받고, 진행 상황을 넘긴다.
 
-이 PC 안에서만 접속된다(127.0.0.1). 바깥으로 나가는 연결은 만들지 않고,
-화면도 외부의 글꼴이나 스크립트를 부르지 않는다.
+이 PC 안에서만 접속된다(127.0.0.1). 화면은 외부의 글꼴이나 스크립트를 부르지 않는다.
+바깥으로 나가는 연결은 하나뿐이다: 수강생이 리더보드에서 강사 PC의 주소를 넣었을 때 그 서버에 다녀온다(runner/leaderboard.py).
 
 실행:  python -m runner.site_server
 """
@@ -26,12 +26,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import leaderboard
 from .config import STAGES, STEP3_START, Paths, Settings, load_settings
-from .count_tokens import estimated_cost, final_context, find_session_file, read_session_calls
+from .count_tokens import CREDITS_PER_USD, estimated_cost, final_context, find_session_file, read_session_calls, spent
 from .prepare_run import NotReady, Run, instructions_for, my_instructions, request_for, system_prompt_for
 from .read_codex_log import context_breakdown, documents_read, read_log, summarize
 from .run_history import list_runs, load_summary
-from .run_stage import list_documents, run_stage
+from .run_stage import delivered_steps, list_documents, run_stage
 
 # 화면에 그대로 보이는 문장. 실습안에서 온 것만 여기에 둔다.
 # 소개 페이지의 나머지 글(첫 문단, 시나리오, 진행 규칙, 학습할 내용)은 site/app.js의 INTRO에 있다.
@@ -415,7 +416,8 @@ class Practice:
         key = (summary["id"], (folder / "summary.json").stat().st_mtime_ns)
         if key not in self._contexts:
             workspace = folder / "workspace"
-            steps = read_log(folder / "events.jsonl", workspace).steps
+            # 읽은 문서와 context는 모델이 실제로 받은 출력(잘린 뒤)으로 센다.
+            steps = delivered_steps(read_log(folder / "events.jsonl", workspace))
             read = documents_read(steps, list_documents(workspace), workspace) if workspace.is_dir() else []
             self._contexts[key] = final_context(per_call, context_breakdown(steps, read, workspace if workspace.is_dir() else None))
         return self._contexts[key]
@@ -438,15 +440,18 @@ class Practice:
         else:
             log = read_log(folder / "events.jsonl", workspace)
         summary = load_summary(folder) or {"id": run_id, "status": "running", "status_message": "준비 중입니다."}
-        read = documents_read(log.steps, list_documents(workspace), workspace) if workspace.is_dir() else []
-        context = context_breakdown(log.steps, read, workspace if workspace.is_dir() else None)
+        # 읽은 문서와 context는 모델이 실제로 받은 출력(잘린 뒤)으로 센다. 화면에 보여 주는 출력은 전체 그대로다.
+        counted = delivered_steps(log)
+        received = {step.index: len(step.output) for step in counted}
+        read = documents_read(counted, list_documents(workspace), workspace) if workspace.is_dir() else []
+        context = context_breakdown(counted, read, workspace if workspace.is_dir() else None)
         kinds = context.pop("by_step")
         steps = []
         for step in log.steps:
             if step.index <= after:
                 continue
             data = step.to_dict()
-            data["output_chars"] = len(step.output)
+            data["output_chars"] = received.get(step.index, len(step.output))
             data["output"] = step.output[:MAX_OUTPUT_CHARS]
             data["context_kind"] = kinds.get(step.index)  # 명령일 때만: docs, tests, code, other
             steps.append(data)
@@ -489,6 +494,46 @@ class Practice:
             ],
         }
 
+    # -- 누적 예상 크레딧: 이 실습 폴더에서 모델을 부른 만큼 --
+
+    def usage(self, visitor: "DemoVisitor | None" = None) -> dict:
+        """화면 오른쪽 위의 "누적 예상 크레딧". 실행 기록마다의 사용량을 모두 더해 달러로 내고, 크레딧(달러 × 25)으로 바꾼다.
+
+        더하는 것: 끝난 실행과 끝내지 못한 실행(시간 초과, 중단)이 쓴 것, 지금 돌고 있는 실행이 지금까지 쓴 것.
+        사용량을 모르는 실행은 더하지 않고 개수만 센다. 실습 2의 같은 값과 계산이 같다."""
+        usd = 0.0
+        unknown = 0
+        running = self._running_id()
+        for summary in list_runs(self.paths):
+            if summary.get("id") == running or summary.get("status") == "running":
+                continue
+            # 예전 기록에는 spent가 없다. 호출별 token이 남아 있으면 그것으로 계산한다.
+            used = summary.get("spent") or estimated_cost((summary.get("tokens") or {}).get("per_call"), (summary.get("conditions") or {}).get("model"))
+            if used:
+                usd += used["usd"]
+            else:
+                unknown += 1
+        usd += self._running_usd() or 0.0
+        return {"usd": round(usd, 4), "credits": round(usd * CREDITS_PER_USD, 2), "unknown": unknown}
+
+    def _running_usd(self) -> float | None:
+        """지금 돌고 있는 실행이 지금까지 쓴 환산 비용. 돌고 있는 것이 없거나 모르면 None."""
+        live = self.live
+        if live is None or live.done.is_set():
+            return None
+        thread_id = None
+        for line in list(live.lines)[:50]:
+            if '"thread_id"' not in line:
+                continue
+            try:
+                thread_id = json.loads(line).get("thread_id")
+            except (ValueError, AttributeError):
+                continue
+            if thread_id:
+                break
+        used = spent(thread_id, self.settings.model) if thread_id else None
+        return used["usd"] if used else None
+
     def _run_folder(self, run_id: str) -> Path:
         if not RUN_ID.fullmatch(run_id):
             raise KeyError(run_id)
@@ -505,6 +550,17 @@ class Practice:
             raise KeyError(name)
         return path.read_text(encoding="utf-8", errors="replace")
 
+    # -- 리더보드(강사 PC의 서버). 주소와 이름은 화면이 기억했다가 요청마다 보낸다 --
+
+    def board(self, host: object, port: object, name: object, visitor: "DemoVisitor | None" = None) -> dict:
+        return leaderboard.fetch(host, port, name)
+
+    def board_upload(self, host: object, port: object, name: object, run_id: object, visitor: "DemoVisitor | None" = None) -> dict:
+        summary = load_summary(self._run_folder(str(run_id)))
+        if summary is None:
+            raise KeyError(run_id)
+        return leaderboard.upload(host, port, name, self._patched(summary))
+
 
 
 # ---------------------------------------------------------------------------
@@ -516,6 +572,7 @@ DEMO_SPEED = 10
 DEMO_VISITOR_LIMIT = 5000
 DEMO_NO_RUN = "데모 페이지에서는 동작하지 않습니다."  # 기록이 없는 방식(직접 설계)에서 실행을 누르면
 DEMO_READ_ONLY = "데모에서는 지침을 바꿀 수 없습니다."
+DEMO_NO_BOARD = "데모 페이지에서는 리더보드를 쓸 수 없습니다."
 DEMO_NOTICE = "이 페이지는 데모입니다. 실제로 테스트한 결과를 리플레이해 보여 주는 사이트입니다."
 DEMO_HIDDEN_STAGES = HIDDEN_STAGES  # 데모에서는 실행 요청도 받지 않는다
 
@@ -764,6 +821,16 @@ class DemoPractice(Practice):
         self._check_visible(run_id, visitor)
         return super().raw_file(run_id, name)
 
+    def usage(self, visitor: DemoVisitor | None = None) -> dict:
+        """데모는 기록을 다시 보여 줄 뿐 모델을 부르지 않는다. 누적 예상 크레딧을 보여 주지 않는다."""
+        return {"usd": None, "credits": None, "unknown": 0}
+
+    def board(self, host: object, port: object, name: object, visitor: DemoVisitor | None = None) -> dict:
+        raise leaderboard.BoardError(DEMO_NO_BOARD)
+
+    def board_upload(self, host: object, port: object, name: object, run_id: object, visitor: DemoVisitor | None = None) -> dict:
+        raise leaderboard.BoardError(DEMO_NO_BOARD)
+
 
 # ---------------------------------------------------------------------------
 # HTTP
@@ -869,6 +936,8 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                     self._static(url.path)
                 elif parts == ["api", "state"]:
                     self._json(practice.state(visitor))
+                elif parts == ["api", "usage"]:
+                    self._json(practice.usage(visitor))
                 elif parts == ["api", "instructions"]:
                     self._json(practice.instructions(query.get("stage", ["step1"])[0], visitor))
                 elif parts == ["api", "answers"]:
@@ -877,6 +946,8 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                     self._json({"text": practice.request_text(query.get("stage", ["step1"])[0])})
                 elif parts == ["api", "runs"]:
                     self._json({"runs": practice.runs(visitor), "running": practice.running_id(visitor)})
+                elif parts == ["api", "board"]:
+                    self._json(practice.board(query.get("host", [None])[0], query.get("port", [None])[0], query.get("name", [None])[0], visitor))
                 elif len(parts) == 3 and parts[:2] == ["api", "runs"]:
                     after = int(query.get("after", ["0"])[0])
                     self._json(practice.run_detail(parts[2], after, visitor))
@@ -887,6 +958,8 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                     self._error(404, "없는 주소입니다.")
             except KeyError:
                 self._error(404, "찾을 수 없습니다.")
+            except leaderboard.BoardError as error:
+                self._error(502, str(error))
             except (ValueError, NotReady) as error:
                 self._error(400, str(error))
 
@@ -922,8 +995,14 @@ def make_handler(practice: Practice, site_dir: Path) -> type[BaseHTTPRequestHand
                     self._json({"stopping": practice.stop(visitor)})
                 elif parts == ["api", "instructions", "reset"]:
                     self._json(practice.reset_instructions(visitor))
+                elif parts == ["api", "board"]:
+                    self._json(practice.board_upload(data.get("host"), data.get("port"), data.get("name"), data.get("run_id"), visitor))
                 else:
                     self._error(404, "없는 주소입니다.")
+            except KeyError:
+                self._error(404, "찾을 수 없습니다.")
+            except leaderboard.BoardError as error:
+                self._error(502, str(error))
             except Busy as error:
                 self._error(409, str(error))
             except (ValueError, NotReady, RuntimeError) as error:

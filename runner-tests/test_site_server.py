@@ -84,8 +84,8 @@ def test_first_screen_shows_the_practice_as_it_was_defined(site: Site) -> None:
     # 고칠 수 있는 것은 3단계의 지침뿐이다.
     assert [key for key, stage in stages.items() if stage["editable"]] == ["step3"]
     assert all(stage["ready"] for stage in stages.values())
-    assert state["conditions"]["model"] == "gpt-6-luna"
-    assert len(state["documents"]) == 43  # docs 41개(목차 포함) + README, CHANGELOG
+    assert state["conditions"]["model"] == "gpt-6.1-terra"
+    assert len(state["documents"]) == 48  # docs 46개(목차 포함) + README, CHANGELOG
     assert all(document["chars"] > 0 for document in state["documents"])
     assert state["running"] is None
 
@@ -127,12 +127,12 @@ def test_a_run_can_be_followed_live_and_ends_with_a_graded_result(site: Site) ->
     summary = detail["summary"]
     assert summary["status"] == "completed"
     assert summary["tokens"]["new_input"] == 400 and summary["tokens"]["cached_input"] == 600
-    assert summary["grade"]["checks"]["total"] == 24
+    assert summary["grade"]["checks"]["total"] == 27
     # 틀린 요금 계산: 무엇을 계산시켰고, 맞는 답과 나온 답이 무엇인지
-    failure = next(check for check in summary["grade"]["checks"]["failed"] if check["name"] == "time coupon")
-    assert failure["label"] == "시간 쿠폰 기본 적용"
+    failure = next(check for check in summary["grade"]["checks"]["failed"] if check["name"] == "time coupon on short stay")
+    assert failure["label"] == "짧은 주차에 시간 쿠폰"
     assert failure["case"]["coupon"] == "HJM-2609-0001" and failure["case"]["lot"] == "HJ-02"
-    assert failure["expected"] == {"total": 3000, "status": "applied"}
+    assert failure["expected"] == {"total": 1500, "status": "applied"}
     assert failure["actual"]["exit_code"] == 2
     # 단계와 읽은 문서
     assert detail["step_count"] == 5
@@ -286,3 +286,24 @@ def test_second_server_cannot_take_the_same_port(paths, settings) -> None:
             make_server(Practice(paths, settings), first.server_address[1])
     finally:
         first.server_close()
+
+
+def test_the_credit_total_adds_up_every_recorded_run(site: Site, paths: Paths) -> None:
+    """화면 오른쪽 위의 "누적 예상 크레딧": 실행 기록마다 쓴 것을 더해 달러 x 25로 준다."""
+    assert site.call("/api/usage") == (200, {"usd": 0.0, "credits": 0.0, "unknown": 0})
+
+    def run(run_id: str, **summary) -> None:
+        folder = paths.run_history / run_id
+        folder.mkdir(parents=True)
+        (folder / "summary.json").write_text(json.dumps({"id": run_id, "stage": "step1", **summary}), encoding="utf-8")
+
+    run("20261216-000001-aaaa", status="completed", spent={"usd": 0.10, "calls": 12})
+    # 끝내지 못했어도 부른 만큼은 더한다.
+    run("20261216-000002-bbbb", status="timeout", spent={"usd": 0.03, "calls": 4})
+    # 예전 기록: spent가 없으면 호출별 token으로 계산한다. 새 입력 100,000 x $1 + 출력 2,000 x $5 = $0.11
+    run("20261216-000003-cccc", status="completed", conditions={"model": "gpt-6.1-terra"},
+        tokens={"per_call": [{"input": 100_000, "cached_input": 0, "output": 2_000}]})
+    # 모르는 것은 더하지 않고 센다. 돌고 있는 것으로 남은 기록은 세지 않는다.
+    run("20261216-000004-dddd", status="stopped", spent=None)
+    run("20261216-000005-eeee", status="running")
+    assert site.call("/api/usage") == (200, {"usd": 0.24, "credits": 6.0, "unknown": 1})

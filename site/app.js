@@ -1,6 +1,7 @@
 // 페이지를 넘기며 진행한다: 소개 → 지침 → (실행 버튼) → 실행 → 결과 → 다음 단계의 지침 …
-// 주소의 # 뒤가 지금 페이지다.  #/intro  #/step1/prompt  #/step1/run/<실행>  #/step1/result/<실행>
+// 주소의 # 뒤가 지금 페이지다.  #/intro  #/step1/prompt  #/step1/run/<실행>  #/step1/result/<실행>  #/board(리더보드)
 
+import { createBoard } from "./board.js";
 import { createPrompt } from "./editor.js";
 import { createLive } from "./live.js";
 import { cameFrom, enteredPrompt, lastRun, sawRun } from "./origin.js";
@@ -11,6 +12,7 @@ import { createResults, labelRuns } from "./results.js";
 import { $, api, duration, el, rich } from "./util.js";
 
 const PAGES = ["intro", "prompt", "run", "result"];
+const BOARD = "board"; // 리더보드: 방식에 딸리지 않은 화면이라 따로 둔다
 const STEP_NAMES = { prompt: "지침", run: "실행", result: "결과" };
 const POLL_MS = 1000;
 
@@ -20,6 +22,7 @@ const view = {
   running: null, // 지금 도는 실행의 ID
   route: { page: "intro" },
   hash: null, // 지금 화면의 주소. 다음 화면에서는 "어디서 왔는지"가 된다
+  beforeBoard: null, // 리더보드에 들어오기 전에 보던 화면의 주소. "돌아가기"가 그리로 간다
   drawnRun: null, // 실행 페이지에 지금 그려져 있는 실행
   clock: null, // 경과 시간을 이어 세기 위한 기준 { at, elapsed }
   timer: null,
@@ -29,6 +32,7 @@ const prompt = createPrompt();
 let live = null;
 let questions = null;
 const results = createResults({ onSelect: (id) => go(`#/${runOf(id).stage}/result/${id}`) });
+const board = createBoard();
 
 const stageInfo = (key) => view.state.stages.find((stage) => stage.key === key);
 const runOf = (id) => view.runs.find((run) => run.id === id);
@@ -41,6 +45,7 @@ const currentOf = (stageKey) => runsOf(stageKey).find((run) => run.id === lastRu
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (!parts.length || parts[0] === "intro") return { page: "intro" };
+  if (parts[0] === BOARD) return { page: BOARD };
   const [stage, page = "prompt", runId] = parts;
   if (!stageInfo(stage) || !PAGES.includes(page) || page === "intro") return { page: "intro" };
   if (!stageInfo(stage).ready && stageInfo(stage).notice) return { page: "intro" }; // 준비 중인 단계에는 아직 화면이 없다
@@ -56,15 +61,18 @@ async function render() {
   const route = parseRoute();
   // 지침 화면에 소개나 결과에서 들어왔으면 그 자리를 기억한다. "이전"을 누르면 그리로 돌아간다.
   if (route.page === "prompt" && view.hash && ["intro", "result"].includes(view.route.page)) enteredPrompt(route.stage, view.hash);
+  if (route.page === BOARD && view.route.page !== BOARD) view.beforeBoard = view.hash;
+  if (route.page !== BOARD) board.hide(); // 리더보드를 떠나면 순위를 다시 받아 오는 일을 멈춘다
   view.route = route;
   view.hash = location.hash || "#/intro";
-  for (const name of PAGES) $(`#page-${name}`).hidden = name !== route.page;
+  for (const name of [...PAGES, BOARD]) $(`#page-${name}`).hidden = name !== route.page;
   document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close()); // 팝업을 열어 둔 채 뒤로 가면 팝업도 닫는다
   renderTrail();
   try {
     if (route.page === "intro") renderIntro();
     else if (route.page === "prompt") await renderPrompt(route.stage);
     else if (route.page === "run") await renderRun(route);
+    else if (route.page === BOARD) await renderBoard();
     else await renderResult(route);
   } catch (error) {
     alert(error.message);
@@ -103,6 +111,9 @@ function renderTrail() {
     );
   }
   trail.replaceChildren(...items);
+  // 리더보드 버튼. 데모 페이지에서는 리더보드를 쓸 수 없어 보이지 않게 한다.
+  $("#bar-board").hidden = Boolean(view.state.demo);
+  $("#bar-board").className = `bar-link${view.route.page === BOARD ? " on" : ""}`;
   renderBarStatus();
 }
 
@@ -394,6 +405,33 @@ async function renderResult(route) {
   results.renderDetail(detail, run, view.state.documents.length);
 }
 
+// ---------------------------------------------------------------- 리더보드
+
+async function renderBoard() {
+  await refreshRuns(); // 방금 끝난 실행도 올릴 수 있게 내 실행 기록을 다시 받는다
+  await board.show(view.runs);
+}
+
+$("#board-back").addEventListener("click", () => go(view.beforeBoard || "#/intro"));
+
+// 상단 바 오른쪽의 "누적 예상 크레딧": 이 PC의 실습에서 모델을 부른 사용량을 모두 더해 크레딧으로 보인다.
+// 끝난 실행과 끝내지 못한 실행, 지금 돌고 있는 실행을 서버가 더한다(runner/site_server.py의 usage).
+// 실행이 도는 동안에도 오르므로 몇 초마다 다시 묻는다. 데모는 모델을 부르지 않아 보이지 않는다. 실습 2와 같다.
+const CREDIT_POLL_MS = 5000;
+async function refreshCredit() {
+  const node = $("#bar-credit");
+  if (!view.state || view.state.demo) return void (node.hidden = true);
+  try {
+    const { credits } = await api("/api/usage");
+    if (credits === null || credits === undefined) return void (node.hidden = true);
+    $("#bar-credit-value").textContent = credits.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    node.hidden = false;
+  } catch {
+    // 못 받았으면 앞의 값을 그대로 둔다.
+  }
+}
+setInterval(refreshCredit, CREDIT_POLL_MS);
+
 // ---------------------------------------------------------------- 시작
 
 async function refreshRuns() {
@@ -419,6 +457,7 @@ async function init() {
     startPolling();
   }
   await render();
+  refreshCredit();
 }
 
 init();

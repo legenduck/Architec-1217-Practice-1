@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
 from conftest import REAL_LOG
 
 from runner.count_tokens import (
+    read_session_outputs,
+    spent,
     LONG_CONTEXT_INPUT,
     count_tokens,
     estimated_cost,
@@ -117,6 +120,8 @@ def test_cost_of_a_real_run_prices_new_cached_and_output_tokens(tmp_path: Path) 
     assert estimated_cost(numbers["per_call"], "gpt-5.6-terra") == {"usd": 0.0937, "long_context_calls": 0}
     # gpt-6-luna: 새 입력 11,232 x $0.1 + cache 읽기 304,128 x $0.01 + 출력 871 x $0.5
     assert estimated_cost(numbers["per_call"], "gpt-6-luna") == {"usd": 0.0046, "long_context_calls": 0}
+    # gpt-6.1-terra: 새 입력 11,232 x $1 + cache 읽기 304,128 x $0.05 + 출력 871 x $5
+    assert estimated_cost(numbers["per_call"], "gpt-6.1-terra") == {"usd": 0.0308, "long_context_calls": 0}
 
 
 def test_cache_write_is_priced_instead_of_new_input_not_on_top() -> None:
@@ -139,3 +144,41 @@ def test_cost_is_unknown_when_a_call_is_missing_numbers() -> None:
     # 요금표에 없는 모델은 계산하지 않는다
     assert estimated_cost([{"input": 10, "cached_input": 0, "output": 1}], "gpt-unknown") is None
     assert estimated_cost([{"input": 10, "cached_input": 0, "output": 1}], None) is None
+
+
+def test_outputs_as_the_model_received_them_are_read_from_the_session(tmp_path) -> None:
+    """세션 기록에는 모델에 실제로 넘어간 출력이 남는다. 긴 출력은 잘려 있다(실제 기록의 모양 그대로)."""
+    def line(payload: dict) -> str:
+        return json.dumps({"type": "response_item", "payload": payload}, ensure_ascii=False)
+
+    cut = "Warning: truncated output (original token count: 100028)\nTotal output lines: 6793\n\n===== docs/a.md =====\n# 문서"
+    session = tmp_path / "rollout.jsonl"
+    session.write_text("\n".join([
+        line({"type": "custom_tool_call", "call_id": "c1", "name": "exec", "input": "const r = await tools.exec_command({cmd:\"cat docs/a.md\"}); text(r.output);"}),
+        line({"type": "custom_tool_call_output", "call_id": "c1", "output": [
+            {"type": "input_text", "text": "Script completed\nWall time 0.5 seconds\nOutput:\n"},
+            {"type": "input_text", "text": cut},
+        ]}),
+        # 스크립트 하나가 명령 둘을 실행하면 출력도 둘이다. 종료 코드 줄은 명령 출력이 아니다.
+        line({"type": "custom_tool_call_output", "call_id": "c2", "output": [
+            {"type": "input_text", "text": "Script completed\nWall time 0.1 seconds\nOutput:\n"},
+            {"type": "input_text", "text": "첫째 출력"},
+            {"type": "input_text", "text": "둘째 출력"},
+            {"type": "input_text", "text": "exit_code=0"},
+        ]}),
+        # 다른 형식: 출력이 JSON 문자열인 경우
+        line({"type": "function_call_output", "call_id": "c3", "output": json.dumps({"output": "셋째 출력", "metadata": {"exit_code": 0}})}),
+        "깨진 줄 call_output",
+    ]), encoding="utf-8")
+    assert read_session_outputs(session) == [cut, "첫째 출력", "둘째 출력", "셋째 출력"]
+    assert read_session_outputs(tmp_path / "없는 파일.jsonl") is None
+
+
+def test_what_a_run_has_spent_comes_from_the_session_alone(tmp_path: Path) -> None:
+    """누적 예상 크레딧에 더하는 값. 세션 기록의 호출만으로 계산하므로 끝내지 못한 실행에도 쓸 수 있다."""
+    home = _home_with_session(tmp_path)
+    # gpt-6.1-terra: 새 입력 11,232 x $1 + cache 읽기 304,128 x $0.05 + 출력 871 x $5 (1M token당)
+    assert spent(THREAD, "gpt-6.1-terra", home) == {"usd": 0.0308, "calls": 14}
+    assert spent(THREAD, "요금을 모르는 모델", home) is None
+    assert spent("00000000-0000-0000-0000-000000000000", "gpt-6.1-terra", home) is None
+    assert spent(None, "gpt-6.1-terra", home) is None

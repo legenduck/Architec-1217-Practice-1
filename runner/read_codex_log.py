@@ -17,7 +17,7 @@ import fnmatch
 import json
 import re
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Iterable
 
@@ -236,6 +236,46 @@ def read_log(path: Path, workspace: str | Path | None = None) -> LogSummary:
 # ---------------------------------------------------------------------------
 
 
+_TRUNCATED = re.compile(r"\A(?:Warning: truncated output \(original token count: \d+\)\s*Total output lines: \d+\s*)+")
+HEAD_TO_COMPARE = 200
+
+
+def _head(text: str) -> str:
+    """출력의 앞부분. 두 기록의 같은 출력을 알아보는 데 쓴다(줄바꿈과 공백 차이는 무시한다)."""
+    return re.sub(r"\s+", " ", text).strip()[:HEAD_TO_COMPARE]
+
+
+def with_delivered_outputs(steps: Iterable[Step], delivered: list[str] | None, look_ahead: int = 12) -> list[Step]:
+    """명령 단계의 출력을 모델이 실제로 받은 출력으로 바꾼 사본을 돌려준다.
+
+    delivered는 세션 기록에서 읽은, 모델에 전달된 출력들이다(count_tokens.read_session_outputs).
+    Codex는 긴 출력을 잘라서 넘기므로 이벤트 기록의 출력(전체)과 다를 수 있다. 명령이 어떤 스크립트로 실행됐는지와
+    상관없이 출력의 앞부분이 같은 것끼리 짝짓는다. 짝을 찾지 못한 단계는 이벤트 기록의 출력을 그대로 둔다.
+    """
+    steps = list(steps)
+    if not delivered:
+        return steps
+    heads = [_head(_TRUNCATED.sub("", text)) for text in delivered]
+    used = [False] * len(delivered)
+    first_free = 0
+    result: list[Step] = []
+    for step in steps:
+        if step.kind == "command":
+            wanted = _head(step.output)
+            for index in range(first_free, min(first_free + look_ahead, len(delivered))):
+                # 잘린 출력은 앞부분만 남으므로 앞부분끼리 비교한다. 빈 출력은 빈 출력과 짝짓는다.
+                head = heads[index]
+                same = head == wanted or (min(len(head), len(wanted)) >= 20 and (head.startswith(wanted) or wanted.startswith(head)))
+                if not used[index] and same:
+                    used[index] = True
+                    step = replace(step, output=delivered[index])
+                    break
+            while first_free < len(delivered) and used[first_free]:
+                first_free += 1
+        result.append(step)
+    return result
+
+
 def _segments(command: str) -> list[str]:
     """`a & b && c ; d | e`를 명령 하나씩으로 나눈다(따옴표 안은 고려하지 않는 근사)."""
     return [part.strip() for part in re.split(r"\|\||&&|[;&|]", command) if part.strip()]
@@ -329,9 +369,10 @@ def documents_read(steps: Iterable[Step], documents: Iterable[str], workspace: P
     for step in steps:
         if step.kind != "command":
             continue
-        command = _slashes(step.command)
+        command = _slashes(_unescaped(step.command, step.shell))
         output = _slashes(step.output)
         lowered_output = output.lower()
+        lowered_command = command.lower()
         segments = [segment for segment in _segments(command) if _shows_content(segment)]
         named = [path for path in paths if _named_in(path, segments)]
         for path in named:
@@ -358,9 +399,34 @@ def documents_read(steps: Iterable[Step], documents: Iterable[str], workspace: P
                 already = path in found and step.index in found[path]["steps"]
                 # 그 문서가 든 폴더를 읽은 명령이어야 한다. 코드나 데이터 파일에도 문서의 예시와 같은 줄이 있어서,
                 # 출력만 보면 src를 읽은 명령이 문서를 읽은 것처럼 보일 수 있다.
-                if not already and path not in named and _inside(path, folders) and texts.shown_in_bulk(path, output_lines):
+                if already or path in named or not texts.shown_in_bulk(path, output_lines):
+                    continue
+                if _inside(path, folders) or _folder_mentioned(path, lowered_command):
                     mark(path, step, "content")
     return sorted(found.values(), key=lambda entry: (entry["first_step"], entry["path"]))
+
+
+_ESCAPED = re.compile(r"\\+(?=[ ()\[\]&;'\"!$])")
+
+
+def _unescaped(command: str, shell: str) -> str:
+    """bash, zsh가 이름의 공백과 괄호 앞에 붙이는 역슬래시를 뺀다(`약정서\\(표준\\).md`).
+    cmd와 PowerShell에서는 역슬래시가 폴더 구분자이므로 건드리지 않는다."""
+    if shell in ("cmd", "powershell"):
+        return command
+    return _ESCAPED.sub("", command)
+
+
+def _folder_mentioned(path: str, lowered_command: str) -> bool:
+    """명령 어딘가에 그 문서가 든 폴더가 적혀 있는지. 스크립트로 폴더를 통째로 읽으면 폴더 이름이
+    따옴표와 괄호 안에 있어서(`Path('docs').rglob('*')`) 낱말로는 잡히지 않는다. 최상위 문서는 이름이 나와야 한다."""
+    parts = path.lower().split("/")[:-1]
+    for depth in range(1, len(parts) + 1):
+        folder = re.escape("/".join(parts[:depth]))
+        # 앞은 경로의 일부가 아니어야 하고, 뒤는 그 폴더에서 끝나야 한다(더 깊은 폴더나 파일 이름이 이어지면 안 된다).
+        if re.search(r"(?<![\w가-힣./-])(?:\./)?" + folder + r"/?(?=$|[\s'\"),;*])", lowered_command):
+            return True
+    return False
 
 
 def _folders_in(segments: list[str]) -> set[str]:

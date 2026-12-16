@@ -86,6 +86,8 @@ def test_first_screen_shows_the_practice_as_it_was_defined(site: Site) -> None:
     assert all(stage["ready"] for stage in stages.values())
     assert state["conditions"]["model"] == "gpt-6.1-terra"
     assert len(state["documents"]) == 48  # docs 46개(목차 포함) + README, CHANGELOG
+    # 소개 페이지의 "프로젝트 폴더"에 적는 숫자. 문서는 docs 아래만 센다.
+    assert state["project"] == {"documents": 46, "tests": 110}
     assert all(document["chars"] > 0 for document in state["documents"])
     assert state["running"] is None
 

@@ -189,6 +189,10 @@ class LiveRun:
     started: float = field(default_factory=time.monotonic)
 
 
+# 주차 레포의 기존 테스트 수. 소개 페이지에 적는다. 채점이 돌리는 기존 테스트 수와 같아야 한다(test_grade가 확인한다).
+EXISTING_TESTS = 110
+
+
 class Practice:
     """서버가 들고 있는 실습 상태. 한 번에 실행 하나만 돈다."""
 
@@ -246,6 +250,11 @@ class Practice:
             "stages": stages,
             "conditions": self.settings.for_record(),
             "documents": documents,
+            # 소개 페이지의 "프로젝트 폴더"에 적는 숫자. 문서 수는 지금 폴더에서 센다(docs 아래만).
+            "project": {
+                "documents": sum(1 for document in documents if document["path"].startswith("docs/")),
+                "tests": EXISTING_TESTS,
+            },
             "running": self._running_id(),
         }
 

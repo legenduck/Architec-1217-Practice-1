@@ -175,6 +175,17 @@ const INTRO = {
     ["정확도", "쿠폰을 적용한 요금이 맞는지, 기존 기능이 그대로 동작하는지 자동으로 채점합니다."],
     ["비용", "작업하는 동안 모델이 읽은 양, 곧 입력 token의 총량으로 봅니다."],
   ],
+  // 프로젝트 폴더: Codex가 작업하는 곳이 무엇이고 무엇이 얼마나 들어 있는지. 문서 폴더의 안쪽은 보여 주지 않는다.
+  // 숫자는 서버가 준다(state.project). 문서 수는 지금 폴더에서 센 값이다.
+  project: "Codex가 작업하는 곳은 연세파킹의 주차 요금 계산 프로그램 **parkfee**의 프로젝트 폴더입니다. 실습을 위해 만든 가상의 프로젝트입니다.",
+  // 폴더 그림은 [이름, 설명]의 줄들이다. 글꼴에 따라 칸이 어긋나지 않게 표처럼 두 칸으로 그린다.
+  projectTree: ({ tests, documents }) => [
+    ["parkfee/", ""],
+    ["├── src/", "주차 요금 계산 프로그램"],
+    ["├── data/", "요금표, 정기권, 쿠폰 데이터"],
+    ["├── tests/", `기존 테스트 ${tests}개`],
+    ["└── docs/", `문서 ${documents}개 (개발 문서, 규정, 회의록, 메모 등)`],
+  ],
   rule: "정확하지 않으면 비용이 낮아도 의미가 없습니다. 그래서 __채점을 통과한 실행끼리만 비용을 비교__합니다.",
   fair: "모든 실행은 같은 모델, 같은 코드와 문서, 같은 요청으로 진행합니다. 달라지는 것은 작업 방식뿐입니다.",
 };
@@ -199,6 +210,10 @@ function renderIntro() {
       el("h2", { text: "시나리오" }),
       ...INTRO.scenario.map((text) => el("p", {}, rich(text))),
       request,
+
+      el("h2", { text: "프로젝트 폴더" }),
+      el("p", {}, rich(INTRO.project)),
+      el("div", { class: "tree" }, INTRO.projectTree(view.state.project).flatMap(([name, text]) => [el("code", { text: name }), el("span", { text })])),
 
       el("h2", { text: "진행" }),
       el("p", {}, rich(INTRO.flow)),

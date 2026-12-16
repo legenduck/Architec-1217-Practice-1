@@ -10,6 +10,7 @@ import pytest
 
 from runner.config import Paths
 from runner.grade import grade
+from runner.site_server import EXISTING_TESTS
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def test_untouched_program_passes_existing_tests_but_not_the_coupon_checks(
     result = grade(workspace, paths.tasks / "coupon-task", paths.parking_repo, tmp_path / "out")
     assert result["status"] == "failed"
     assert result["existing_tests"]["passed"] is True
-    assert result["existing_tests"]["total"] == 110
+    assert result["existing_tests"]["total"] == 110 == EXISTING_TESTS  # 소개 페이지에 적는 수와 같아야 한다
     assert result["checks"]["total"] == 27
     assert result["checks"]["passed"] < 27
     # 무엇이 틀렸는지 이름과 이유가 남는다.

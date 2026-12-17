@@ -122,7 +122,7 @@ def test_command_line_matches_what_was_tried_on_windows(tmp_path) -> None:
         "codex.exe", "-c", "windows.sandbox=unelevated",
         "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check",
         "-C", str(tmp_path / "ws"), "-o", str(tmp_path / "last.txt"),
-        "--model", "gpt-6.1-terra", "-c", "model_reasoning_effort=low", "-",
+        "--model", "gpt-6.1-terra", "-c", "model_reasoning_effort=medium", "-",
     ]  # fmt: skip
     # Windows가 아니면 Windows 샌드박스 옵션을 넘기지 않는다.
     assert "windows.sandbox=unelevated" not in build_command(["codex"], settings, tmp_path, tmp_path / "l", os_name="posix")
